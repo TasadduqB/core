@@ -5,6 +5,7 @@ import { Json } from '@metamask/utils';
 import { webcrypto } from 'crypto';
 
 import MockEncryptor from '../../keyring-controller/tests/mocks/mockEncryptor';
+import type { DefaultActions, DefaultEvents } from './initialization/defaults';
 import * as initializationModule from './initialization/initialization';
 import { AlwaysOnlineAdapter } from './initialization/instances/connectivity-controller/always-online-adapter';
 import { importSecretRecoveryPhrase } from './utilities';
@@ -12,6 +13,14 @@ import { Wallet } from './Wallet';
 
 const TEST_SRP = 'test test test test test test test test test test test ball';
 const TEST_PASSWORD = 'testpass';
+
+const MOCK_NETWORK_STATE = {
+  networkConfigurationsByChainId: {},
+  networksMetadata: {},
+  selectedNetworkClientId: 'mainnet',
+};
+
+const wallets: Wallet[] = [];
 
 const REMOTE_FEATURE_FLAG_OPTIONS = {
   clientConfigApiService: {
@@ -22,18 +31,103 @@ const REMOTE_FEATURE_FLAG_OPTIONS = {
   },
 };
 
-async function setupWallet(): Promise<Wallet> {
-  const wallet = new Wallet({
-    instanceOptions: {
-      connectivityController: {
-        connectivityAdapter: new AlwaysOnlineAdapter(),
-      },
-      storageService: {
-        storage: new InMemoryStorageAdapter(),
-      },
-      remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-    },
+type ActionHandler = (...args: unknown[]) => unknown;
+
+type AnyMessenger = Messenger<string>;
+
+function buildRootMessenger(): Messenger<
+  'Root',
+  DefaultActions,
+  DefaultEvents
+> {
+  const rootMessenger = new Messenger<'Root', DefaultActions, DefaultEvents>({
+    namespace: 'Root',
   });
+
+  registerActionHandler(
+    rootMessenger,
+    'GasFeeController',
+    'GasFeeController:fetchGasFeeEstimates',
+    jest.fn(),
+  );
+
+  registerActionHandler(
+    rootMessenger,
+    'NetworkController',
+    'NetworkController:findNetworkClientIdByChainId',
+    jest.fn().mockReturnValue('mainnet'),
+  );
+
+  registerActionHandler(
+    rootMessenger,
+    'NetworkController',
+    'NetworkController:getEIP1559Compatibility',
+    jest.fn().mockResolvedValue(true),
+  );
+
+  registerActionHandler(
+    rootMessenger,
+    'NetworkController',
+    'NetworkController:getNetworkClientById',
+    jest.fn().mockReturnValue(undefined),
+  );
+
+  registerActionHandler(
+    rootMessenger,
+    'NetworkController',
+    'NetworkController:getNetworkClientRegistry',
+    jest.fn().mockReturnValue({}),
+  );
+
+  registerActionHandler(
+    rootMessenger,
+    'NetworkController',
+    'NetworkController:getState',
+    jest.fn().mockReturnValue(MOCK_NETWORK_STATE),
+  );
+
+  return rootMessenger;
+}
+
+function registerActionHandler(
+  parent: Messenger<'Root', DefaultActions, DefaultEvents>,
+  namespace: string,
+  actionType: string,
+  handler: ActionHandler,
+): void {
+  const messenger = new Messenger({
+    namespace,
+    parent: parent as unknown as AnyMessenger,
+  });
+
+  (
+    messenger as unknown as {
+      registerActionHandler(type: string, handler: ActionHandler): void;
+    }
+  ).registerActionHandler(actionType, handler);
+}
+
+function trackWallet(wallet: Wallet): Wallet {
+  wallets.push(wallet);
+
+  return wallet;
+}
+
+async function setupWallet(): Promise<Wallet> {
+  const wallet = trackWallet(
+    new Wallet({
+      messenger: buildRootMessenger(),
+      instanceOptions: {
+        connectivityController: {
+          connectivityAdapter: new AlwaysOnlineAdapter(),
+        },
+        storageService: {
+          storage: new InMemoryStorageAdapter(),
+        },
+        remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
+      },
+    }),
+  );
 
   await importSecretRecoveryPhrase(wallet, TEST_PASSWORD, TEST_SRP);
 
@@ -41,6 +135,12 @@ async function setupWallet(): Promise<Wallet> {
 }
 
 describe('Wallet', () => {
+  afterEach(async () => {
+    const trackedWallets = wallets.splice(0);
+
+    await Promise.all(trackedWallets.map((wallet) => wallet.destroy()));
+  });
+
   beforeAll(() => {
     // We can remove this once we drop Node 18
     // eslint-disable-next-line n/no-unsupported-features/node-builtins
@@ -80,20 +180,23 @@ describe('Wallet', () => {
   });
 
   it('supports passing instance options', async () => {
-    const wallet = new Wallet({
-      instanceOptions: {
-        connectivityController: {
-          connectivityAdapter: new AlwaysOnlineAdapter(),
+    const wallet = trackWallet(
+      new Wallet({
+        messenger: buildRootMessenger(),
+        instanceOptions: {
+          connectivityController: {
+            connectivityAdapter: new AlwaysOnlineAdapter(),
+          },
+          keyringController: {
+            encryptor: new MockEncryptor(),
+          },
+          storageService: {
+            storage: new InMemoryStorageAdapter(),
+          },
+          remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
         },
-        keyringController: {
-          encryptor: new MockEncryptor(),
-        },
-        storageService: {
-          storage: new InMemoryStorageAdapter(),
-        },
-        remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-      },
-    });
+      }),
+    );
 
     await importSecretRecoveryPhrase(wallet, TEST_PASSWORD, TEST_SRP);
 
@@ -115,31 +218,34 @@ describe('Wallet', () => {
 
     class DummyService {}
 
-    const wallet = new Wallet({
-      initializationConfigurations: [
-        {
-          name: 'KeyringController',
-          getMessenger: (): Messenger<string> =>
-            new Messenger({ namespace: 'KeyringController' }),
-          init: (): DummyController => new DummyController(),
+    const wallet = trackWallet(
+      new Wallet({
+        messenger: buildRootMessenger(),
+        initializationConfigurations: [
+          {
+            name: 'KeyringController',
+            getMessenger: (): Messenger<string> =>
+              new Messenger({ namespace: 'KeyringController' }),
+            init: (): DummyController => new DummyController(),
+          },
+          {
+            name: 'TestService',
+            getMessenger: (): Messenger<string> =>
+              new Messenger({ namespace: 'TestService' }),
+            init: (): DummyService => new DummyService(),
+          },
+        ],
+        instanceOptions: {
+          connectivityController: {
+            connectivityAdapter: new AlwaysOnlineAdapter(),
+          },
+          storageService: {
+            storage: new InMemoryStorageAdapter(),
+          },
+          remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
         },
-        {
-          name: 'TestService',
-          getMessenger: (): Messenger<string> =>
-            new Messenger({ namespace: 'TestService' }),
-          init: (): DummyService => new DummyService(),
-        },
-      ],
-      instanceOptions: {
-        connectivityController: {
-          connectivityAdapter: new AlwaysOnlineAdapter(),
-        },
-        storageService: {
-          storage: new InMemoryStorageAdapter(),
-        },
-        remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-      },
-    });
+      }),
+    );
     const { state } = wallet;
 
     expect(state.KeyringController).toStrictEqual({
@@ -169,17 +275,19 @@ describe('Wallet', () => {
       NoMeta: { state: {} },
     });
 
-    const wallet = new Wallet({
-      instanceOptions: {
-        connectivityController: {
-          connectivityAdapter: new AlwaysOnlineAdapter(),
+    const wallet = trackWallet(
+      new Wallet({
+        instanceOptions: {
+          connectivityController: {
+            connectivityAdapter: new AlwaysOnlineAdapter(),
+          },
+          storageService: {
+            storage: new InMemoryStorageAdapter(),
+          },
+          remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
         },
-        storageService: {
-          storage: new InMemoryStorageAdapter(),
-        },
-        remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-      },
-    });
+      }),
+    );
 
     expect(wallet.controllerMetadata).toStrictEqual({
       WithMeta: fakeMetadata,
@@ -244,17 +352,20 @@ describe('Wallet', () => {
 
   describe('ConnectivityController', () => {
     it('reports online connectivity status', () => {
-      const wallet = new Wallet({
-        instanceOptions: {
-          connectivityController: {
-            connectivityAdapter: new AlwaysOnlineAdapter(),
+      const wallet = trackWallet(
+        new Wallet({
+          messenger: buildRootMessenger(),
+          instanceOptions: {
+            connectivityController: {
+              connectivityAdapter: new AlwaysOnlineAdapter(),
+            },
+            storageService: {
+              storage: new InMemoryStorageAdapter(),
+            },
+            remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
           },
-          storageService: {
-            storage: new InMemoryStorageAdapter(),
-          },
-          remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-        },
-      });
+        }),
+      );
 
       expect(wallet.state.ConnectivityController.connectivityStatus).toBe(
         CONNECTIVITY_STATUSES.Online,
@@ -276,22 +387,25 @@ describe('Wallet', () => {
       const vault =
         '{"data":"iOD5pIcPeRZYQ4WdEMsNYoZ3xBxWBafIU8Cr4nD0X4zBvrOA06tGen3sKQ/ValasXSweLnzH9Fk2frkPYmqeJWBtTNYFwdHPe7P970ThZwreSXN1Sqrx9Ad+YzmIN0y89Yg3KrUodPWaRgIZmgWbfDon6ADPgeEDkX0/GAEYET39O7Rx/gL+rcaTpxnpHPTgHiLbhRHWGsS3z+JVomSqoLAO5XVvrJWenO6R3Nzm62BaJaSPrf/pwstZqhSvxTq8hnQf7aR81hWfwYTxNBVG7TC/dniSQ8K5So6PvUN5nzAqvtzzHT2TagOuxQkX88Zi17P8os21jNmNdA90IGYroD+b/mppyRIgRYWtAUQZH9ji36atEuFupszbg8Qw1iaL3EQyUogC30Cpj9ko5bbqhYgqmFHF0J/kflhPHKuO6d4tgSmhYpTumydQRjxaPnlghIS5YI4W+7p9HVBpb+c6IPUz9y/x3Ngbp+ukJwOnXt2U/eZhXrJzi2z1x/nzPg4fzDJoM7k=","iv":"yrZsyC7dso/q7pQ48YX3vw==","keyMetadata":{"algorithm":"PBKDF2","params":{"iterations":600000}},"salt":"s7nIrMWK1lcZVjfdmES1DBML8Uz4ja2fpm8zUz1lWI0="}';
 
-      const wallet = new Wallet({
-        state: {
-          KeyringController: {
-            vault,
+      const wallet = trackWallet(
+        new Wallet({
+          messenger: buildRootMessenger(),
+          state: {
+            KeyringController: {
+              vault,
+            },
           },
-        },
-        instanceOptions: {
-          connectivityController: {
-            connectivityAdapter: new AlwaysOnlineAdapter(),
+          instanceOptions: {
+            connectivityController: {
+              connectivityAdapter: new AlwaysOnlineAdapter(),
+            },
+            storageService: {
+              storage: new InMemoryStorageAdapter(),
+            },
+            remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
           },
-          storageService: {
-            storage: new InMemoryStorageAdapter(),
-          },
-          remoteFeatureFlagController: REMOTE_FEATURE_FLAG_OPTIONS,
-        },
-      });
+        }),
+      );
 
       await wallet.messenger.call(
         'KeyringController:submitPassword',
@@ -356,26 +470,29 @@ describe('Wallet', () => {
     });
 
     it('routes injected instanceOptions through to the controller', async () => {
-      const wallet = new Wallet({
-        instanceOptions: {
-          connectivityController: {
-            connectivityAdapter: new AlwaysOnlineAdapter(),
-          },
-          keyringController: { encryptor: new MockEncryptor() },
-          storageService: { storage: new InMemoryStorageAdapter() },
-          remoteFeatureFlagController: {
-            clientConfigApiService: {
-              fetchRemoteFeatureFlags: async (): Promise<{
-                remoteFeatureFlags: Record<string, boolean>;
-                cacheTimestamp: number;
-              }> => ({
-                remoteFeatureFlags: { testFlag: true },
-                cacheTimestamp: Date.now(),
-              }),
+      const wallet = trackWallet(
+        new Wallet({
+          messenger: buildRootMessenger(),
+          instanceOptions: {
+            connectivityController: {
+              connectivityAdapter: new AlwaysOnlineAdapter(),
+            },
+            keyringController: { encryptor: new MockEncryptor() },
+            storageService: { storage: new InMemoryStorageAdapter() },
+            remoteFeatureFlagController: {
+              clientConfigApiService: {
+                fetchRemoteFeatureFlags: async (): Promise<{
+                  remoteFeatureFlags: Record<string, boolean>;
+                  cacheTimestamp: number;
+                }> => ({
+                  remoteFeatureFlags: { testFlag: true },
+                  cacheTimestamp: Date.now(),
+                }),
+              },
             },
           },
-        },
-      });
+        }),
+      );
       const { messenger } = wallet;
 
       await messenger.call(
@@ -386,6 +503,17 @@ describe('Wallet', () => {
         messenger.call('RemoteFeatureFlagController:getState')
           .remoteFeatureFlags,
       ).toStrictEqual({ testFlag: true });
+    });
+  });
+
+  describe('TransactionController', () => {
+    it('is wired and exposes its state on the wallet messenger', async () => {
+      const wallet = await setupWallet();
+
+      expect(wallet.getInstance('TransactionController')).toBeDefined();
+      expect(
+        wallet.messenger.call('TransactionController:getState'),
+      ).toStrictEqual(wallet.state.TransactionController);
     });
   });
 });

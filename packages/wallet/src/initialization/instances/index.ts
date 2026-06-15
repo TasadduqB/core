@@ -4,3 +4,4 @@ export { connectivityController } from './connectivity-controller/connectivity-c
 export { keyringController } from './keyring-controller/keyring-controller';
 export { remoteFeatureFlagController } from './remote-feature-flag-controller/remote-feature-flag-controller';
 export { storageService } from './storage-service/storage-service';
+export { transactionController } from './transaction-controller/transaction-controller';

@@ -10,6 +10,7 @@ import type { ConnectivityControllerInstanceOptions } from './initialization/ins
 import type { KeyringControllerInstanceOptions } from './initialization/instances/keyring-controller/types';
 import type { RemoteFeatureFlagControllerInstanceOptions } from './initialization/instances/remote-feature-flag-controller/types';
 import type { StorageServiceInstanceOptions } from './initialization/instances/storage-service/types';
+import type { TransactionControllerInstanceOptions } from './initialization/instances/transaction-controller/types';
 import { InitializationConfiguration } from './initialization/types';
 
 export type WalletOptions = {
@@ -28,4 +29,5 @@ export type InstanceSpecificOptions = {
   keyringController?: KeyringControllerInstanceOptions;
   remoteFeatureFlagController: RemoteFeatureFlagControllerInstanceOptions;
   storageService: StorageServiceInstanceOptions;
+  transactionController?: TransactionControllerInstanceOptions;
 };

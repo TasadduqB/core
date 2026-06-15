@@ -596,6 +596,7 @@ linkStyle default opacity:0.5
   wallet --> messenger;
   wallet --> remote_feature_flag_controller;
   wallet --> storage_service;
+  wallet --> transaction_controller;
 ```
 
 <!-- end dependency graph -->
